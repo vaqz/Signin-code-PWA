@@ -379,14 +379,31 @@ function extractDisneyPlusCode(text, sender = "", subject = "") {
     /one[- ]time\s+passcode\s+for\s+disney\+/i.test(String(subject));
   if (!isDisneyMessage) return null;
 
+  // Remove links first: Disney's tracking URLs contain six-digit fragments
+  // such as "-000000/" that sit before the real passcode and were being
+  // picked up instead of it.
   const normalized = stripHtml(text)
+    .replace(/\[?\s*https?:\/\/[^\s\]]+\]?/gi, " ")
     .replace(/[\u00a0\u200b-\u200d\ufeff]/g, " ")
     .replace(/\s+/g, " ");
-  const match = normalized.match(
-    /one[- ]time\s+passcode\s+for\s+disney\+[\s\S]{0,500}?\b(\d{6})\b/i
+
+  // Preferred: the code that directly follows the "expire in N minutes" line.
+  const afterExpiry = normalized.match(
+    /expire[sd]?\s+in\s+\d+\s+minutes?\.?\s*(\d{6})\b/i
   );
-  if (!match || /^0+$/.test(match[1])) return null;
-  return match[1];
+  if (afterExpiry && !/^0+$/.test(afterExpiry[1])) return afterExpiry[1];
+
+  // Otherwise check every six-digit number after the heading, skipping
+  // placeholder values instead of giving up on the first one.
+  const heading = /one[- ]time\s+passcode\s+for\s+disney\+/gi;
+  let h;
+  while ((h = heading.exec(normalized)) !== null) {
+    const windowText = normalized.slice(h.index + h[0].length, h.index + h[0].length + 500);
+    for (const m of windowText.matchAll(/\b(\d{6})\b/g)) {
+      if (!/^0+$/.test(m[1])) return m[1];
+    }
+  }
+  return null;
 }
 
 /**
