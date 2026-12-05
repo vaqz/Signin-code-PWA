@@ -7,7 +7,8 @@ A mobile-first Progressive Web App foundation for Vaqz Mobiz order verification.
 - Responsive customer interface for entering an order number.
 - PWA manifest and offline app-shell caching.
 - No customer email addresses or authentication codes are stored in the browser.
-- Backend integration is intentionally not enabled until a secure, authorized verification endpoint is configured.
+- Customer verification is handled server-side by the Cloudflare Pages Function at `POST /api/verify-order`.
+- A separate token-protected internal endpoint supports authorized server-to-server requests from Account Inventory.
 
 ## Files
 
@@ -36,9 +37,9 @@ Create a Pages project connected to this repository.
 
 Attach the custom domain only after the preview is tested.
 
-## Backend integration still required
+## Security notes
 
-The order lookup endpoint is not implemented yet. Do not put Google credentials, service tokens, mailbox credentials, or other secrets in frontend files. Implement order validation server-side and return only the minimum data needed. Do not return private customer information or authentication codes unless the flow is authorized and protected against abuse.
+Do not put service tokens, mailbox credentials, or other secrets in frontend files. The customer endpoint returns only the sign-in code associated with a verified order. The internal endpoint requires a separate server-side bearer token.
 
 ## Protected Account Inventory integration
 
