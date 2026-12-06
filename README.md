@@ -50,3 +50,8 @@ The customer-facing `POST /api/verify-order` endpoint remains unchanged. A separ
 It accepts the same JSON body (`{ "salesId": "..." }`) but requires an `Authorization: Bearer ...` header. Configure the Cloudflare Pages secret `INVENTORY_INTERNAL_TOKEN` with a long random value. The token must match the Account Inventory Worker secret `SIGNIN_CODE_API_TOKEN`.
 
 Do not expose either secret in frontend code. The internal endpoint reuses the existing order validation, expiry/refund checks, TOTP generation, and email OTP extraction logic.
+
+
+## Administrator-only restricted retrieval
+
+The customer-facing `POST /api/verify-order` eligibility rules are unchanged. The token-protected internal `POST /api/internal/verify-order` endpoint can accept `allowRestricted: true` only from the authenticated Account Inventory Worker. Account Inventory must first consume a one-time, five-minute administrator-session grant scoped to one linked Sales ID. This internal override bypasses the order's expiry/refund eligibility cutoff only; it does not bypass Sales ID lookup, mailbox matching, OTP extraction, or authentication. Never expose the internal token or override flag in browser code.

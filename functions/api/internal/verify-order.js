@@ -42,7 +42,30 @@ export async function onRequestPost(context) {
     return json({ ok: false, verified: false, message: "Request not allowed." }, 401);
   }
 
-  // Reuse the exact customer verification logic. The internal route is the
-  // only route that requires the server-to-server bearer token.
-  return verifyOrder({ ...context, request: context.request });
+  // Parse the internal payload after authenticating the server-to-server token.
+  // Account Inventory may set allowRestricted only after consuming its own
+  // one-time admin-session grant. Never forward arbitrary client fields.
+  let body;
+  try {
+    const raw = await context.request.text();
+    if (raw.length > 2048) return json({ ok: false, verified: false, message: "Request is too large." }, 413);
+    body = JSON.parse(raw);
+  } catch {
+    return json({ ok: false, verified: false, message: "Invalid request." }, 400);
+  }
+  const salesId = String(body?.salesId || "").trim();
+  if (!salesId || salesId.length > 64) {
+    return json({ ok: false, verified: false, message: "Enter a valid Sales ID." }, 400);
+  }
+  const request = new Request(context.request.url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ salesId })
+  });
+  return verifyOrder({
+    ...context,
+    request,
+    internalRequest: true,
+    internalAdminOverride: body?.allowRestricted === true
+  });
 }
