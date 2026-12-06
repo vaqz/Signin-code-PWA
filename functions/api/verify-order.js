@@ -70,13 +70,20 @@ export async function onRequestPost(context) {
 
     const refundSelected = String(inventory.renewal_decision || "").trim().toLowerCase() === "refund";
 
-    // A Refund · end access decision immediately disables sign-in code retrieval,
-    // regardless of the refund payment status or the account's expiry date.
-    if (refundSelected || explicitlyExpired || invalidExpiryMetadata || (remainingDays !== null && remainingDays <= 1)) {
+    // Customer-facing eligibility remains unchanged. Only the token-protected
+    // internal route can set internalAdminOverride after Account Inventory has
+    // consumed a one-time, administrator-session grant.
+    const restriction = refundSelected ? "refunded"
+      : explicitlyExpired ? "expired"
+      : invalidExpiryMetadata ? "invalid_expiry"
+      : (remainingDays !== null && remainingDays <= 1) ? "expiry_cutoff"
+      : null;
+    if (restriction && context.internalAdminOverride !== true) {
       return json({
         ok: true,
         verified: false,
-        message: unavailableMessage
+        message: unavailableMessage,
+        ...(context.internalRequest === true ? { restricted: true, restriction } : {})
       }, 200);
     }
 
