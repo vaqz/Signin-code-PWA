@@ -1,3 +1,5 @@
+import { isNetflixService, retrieveAccessCode } from "../lib/access-code.js";
+
 export async function onRequestPost(context) {
   const request = context.request;
   const origin = request.headers.get("Origin");
@@ -36,8 +38,9 @@ export async function onRequestPost(context) {
 
   try {
     const inventory = await INVENTORY_DB.prepare(
-      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip
+      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip, s.name service_name
        FROM inventory i LEFT JOIN customer_profiles cp ON cp.id = i.customer_profile_id
+       LEFT JOIN services s ON s.id = i.service_id
        WHERE i.sales_id = ? LIMIT 1`
     )
       .bind(salesId)
@@ -206,13 +209,31 @@ export async function onRequestPost(context) {
       }
     }
 
+    // Customer requests only: fall back to the Netflix Access Code once every
+    // eligibility check above has passed and no sign-in code was found.
+    const tryAccessCode = !code && context.internalRequest !== true && isNetflixService(inventory.service_name);
+    if (tryAccessCode) {
+      const accessCode = await retrieveAccessCode({ inventoryDb: INVENTORY_DB, mailDb: MAIL_DB, salesId });
+      if (accessCode) {
+        return json({
+          ok: true,
+          verified: true,
+          code: accessCode,
+          codeType: "access",
+          message: "Code retrieved."
+        }, 200);
+      }
+    }
+
     return json({
       ok: true,
       verified: true,
       code: code || null,
       message: code
         ? "Code retrieved."
-        : "No recent sign-in code found. Please request a new code and try again."
+        : tryAccessCode
+          ? "No recent sign-in or access code found. Please request a new code and try again."
+          : "No recent sign-in code found. Please request a new code and try again."
     }, 200);
   } catch (err) {
     console.error("verify-order error:", err);
