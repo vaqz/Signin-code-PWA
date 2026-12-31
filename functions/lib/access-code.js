@@ -14,11 +14,19 @@ const SERVICE_LIST = NETFLIX_SERVICES.map((name) => `'${name}'`).join(",");
 const MAX_AGE_SECONDS = 15 * 60;
 const EMAIL_PATTERN = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/g;
 
+// \p{Cf} drops invisible characters (zero-width space etc.) that would make two
+// identical-looking profile names or addresses compare as different.
 const normalize = (value) =>
-  String(value || "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+  String(value || "").normalize("NFKC").replace(/\p{Cf}/gu, "").trim().toLowerCase().replace(/\s+/g, " ");
 
 export function isNetflixService(name) {
   return NETFLIX_SERVICES.includes(normalize(name));
+}
+
+/** Same subject rule as temp-mail. These emails hold a link, never a code. */
+export function isAccessCodeEmail(subject) {
+  const value = String(subject || "").toLowerCase();
+  return value.includes("netflix") && value.includes("temporary access code");
 }
 
 // Mirrors the profile extraction in temp-mail (src/routes/emailRoutes.ts).
@@ -72,21 +80,22 @@ async function resolveOwner(inventoryDb, salesId) {
 
   // Multiple orders are still a sole-customer account when every row is
   // positively linked to the same customer profile. Missing IDs are ambiguous.
+  const customerId = String(order.customer_profile_id || "").trim();
+  const customerOf = (other) => String(other.customer_profile_id || "").trim();
   const soleCustomer = sameAccountOrders.every((other) =>
-    Boolean(order.customer_profile_id) &&
-    Boolean(other.customer_profile_id) &&
-    other.customer_profile_id === order.customer_profile_id
+    customerId && customerOf(other) === customerId
   );
 
   if (soleCustomer) return { email, profile: null, matchMode: "email" };
-  if (!profile) return null;
+  // Shared account: every order on it needs a known customer, and this order
+  // needs a profile name.
+  if (!profile || !customerId || !sameAccountOrders.every(customerOf)) return null;
 
-  // On shared accounts, profile matching is permitted only when no other
-  // customer is associated with the same profile. Unknown ownership is a conflict.
+  // Another customer on the same profile is a conflict. So is another customer
+  // with no profile recorded, because they could be using this one.
   const profileConflict = sameAccountOrders.some((other) =>
-    normalize(other.profile_name) === profile &&
-    (!order.customer_profile_id || !other.customer_profile_id ||
-      other.customer_profile_id !== order.customer_profile_id)
+    customerOf(other) !== customerId &&
+    ["", profile].includes(normalize(other.profile_name))
   );
 
   return profileConflict ? null : { email, profile, matchMode: "profile" };

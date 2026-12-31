@@ -186,6 +186,24 @@ const refused = {
   },
   "email is older than 15 minutes": ({ inv, mail }) => { order(inv); accessMail(mail, { age: 16 * 60 }); },
   "email is private": ({ inv, mail }) => { order(inv); accessMail(mail, { isPublic: 0 }); },
+  "another customer on the account has no profile recorded": ({ inv, mail }) => {
+    order(inv); order(inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: "c2", profile_name: "" });
+    accessMail(mail);
+  },
+  "another order on the account has no customer identity": ({ inv, mail }) => {
+    order(inv); order(inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: null, profile_name: "VM 2" });
+    accessMail(mail);
+  },
+  "whitespace-only customer IDs are not a shared identity": ({ inv, mail }) => {
+    order(inv, { customer_profile_id: " " });
+    order(inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: " ", profile_name: "VM 2" });
+    accessMail(mail);
+  },
+  "shared profile hidden by an invisible character": ({ inv, mail }) => {
+    order(inv); order(inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: "c2", profile_name: "VM\u200b 1" });
+    accessMail(mail);
+  },
+  "order was archived": ({ inv, mail }) => { order(inv, { archived_at: "2026-01-01" }); accessMail(mail); },
   "order was released": ({ inv, mail }) => {
     order(inv); inv.exec("INSERT INTO inventory_profile_lifecycle VALUES ('o1', 'released')"); accessMail(mail);
   }
@@ -266,4 +284,42 @@ test("shared-account response for another profile is rejected, and API errors ar
   accessMail(dbs.mail, { profile: "VM 1" });
   assert.equal(await retrieve(dbs, api({ profile: "VM 2" }).fetchImpl), null);
   assert.equal(await retrieve(dbs, async () => { throw new Error("down"); }), null);
+});
+
+// Body wording follows the real Netflix template; all values are invented.
+const TEMPLATE = "Your temporary access code\n\nHi VM 1234,\n\nWe received a request.\n\nGet Code\n[https://www.netflix.com/account/travel/verify?nftoken=x]";
+
+test("digits in an access-code email are not mistaken for a sign-in code", async () => {
+  const dbs = setup(); order(dbs.inv, { profile_name: "VM 1234" });
+  accessMail(dbs.mail, { profile: "VM 1234", text: TEMPLATE });
+  const body = await call(dbs, api({ profile: "VM 1234" }).fetchImpl);
+  assert.equal(body.code, "4821");
+  assert.equal(body.codeType, "access");
+});
+
+test("an older sign-in code still wins over a newer access-code email", async () => {
+  const dbs = setup(); order(dbs.inv, { profile_name: "VM 1234" });
+  accessMail(dbs.mail, { profile: "VM 1234", text: TEMPLATE, age: 10 });
+  dbs.mail.prepare("INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+    "s1", "info@account.netflix.com", EMAIL, "Netflix sign-in code", NOW() - 120,
+    "", "Enter this code to sign in 1357", 1);
+  const { calls, fetchImpl } = api();
+  const body = await call(dbs, fetchImpl);
+  assert.equal(body.code, "1357");
+  assert.equal(calls.length, 0);
+});
+
+test("released customers free the account for the remaining customer", async () => {
+  const dbs = setup(); order(dbs.inv);
+  order(dbs.inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: "c2" });
+  dbs.inv.exec("INSERT INTO inventory_profile_lifecycle VALUES ('o2', 'released')");
+  accessMail(dbs.mail);
+  assert.equal(await retrieve(dbs, api().fetchImpl), "4821");
+});
+
+test("the customer response exposes only the code, never mailbox details", async () => {
+  const dbs = setup(); order(dbs.inv); accessMail(dbs.mail);
+  const body = await call(dbs, api({ link: "https://www.netflix.com/secret", message: "x" }).fetchImpl);
+  assert.deepEqual(Object.keys(body).sort(), ["code", "codeType", "message", "ok", "verified"]);
+  assert.doesNotMatch(JSON.stringify(body), /@|https?:|m1|VM/);
 });

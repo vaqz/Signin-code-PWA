@@ -1,4 +1,4 @@
-import { isNetflixService, retrieveAccessCode } from "../lib/access-code.js";
+import { isAccessCodeEmail, isNetflixService, retrieveAccessCode } from "../lib/access-code.js";
 
 export async function onRequestPost(context) {
   const request = context.request;
@@ -150,8 +150,14 @@ export async function onRequestPost(context) {
       .bind(fifteenMinutesAgo, email, emailPattern, emailPattern, emailPattern, (isVipInventoryRecord(inventory.is_vip) || isVipInventoryRecord(inventory.customer_is_vip)) ? 1 : 0, email)
       .all();
 
+    // Customer Netflix requests: an access-code email contains a link, not a
+    // sign-in code. Skip it here so digits in its greeting or links cannot be
+    // mistaken for a sign-in code and block the fallback below.
+    const canUseAccessCode = context.internalRequest !== true && isNetflixService(inventory.service_name);
+    const signInEmails = (results || []).filter((row) => !canUseAccessCode || !isAccessCodeEmail(row.subject));
+
     let code = null;
-    for (const row of results || []) {
+    for (const row of signInEmails) {
       const sender = String(row.from_address || "").trim().toLowerCase();
       const subject = String(row.subject || "").trim().toLowerCase();
       const receivedAt = Number(row.received_at || 0);
@@ -187,7 +193,7 @@ export async function onRequestPost(context) {
     // The SQL result set contains public messages matching the linked address,
     // plus private messages delivered directly to the linked address for VIPs.
     if (!code) {
-      for (const row of results || []) {
+      for (const row of signInEmails) {
         const sender = String(row.from_address || "").trim().toLowerCase();
         const subject = String(row.subject || "").trim().toLowerCase();
         const receivedAt = Number(row.received_at || 0);
@@ -211,7 +217,7 @@ export async function onRequestPost(context) {
 
     // Customer requests only: fall back to the Netflix Access Code once every
     // eligibility check above has passed and no sign-in code was found.
-    const tryAccessCode = !code && context.internalRequest !== true && isNetflixService(inventory.service_name);
+    const tryAccessCode = !code && canUseAccessCode;
     if (tryAccessCode) {
       const accessCode = await retrieveAccessCode({ inventoryDb: INVENTORY_DB, mailDb: MAIL_DB, salesId });
       if (accessCode) {
