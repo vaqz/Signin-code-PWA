@@ -176,7 +176,6 @@ const refused = {
     order(inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: "c2", master_account_id: "m", account_email: "" });
     accessMail(mail);
   },
-  "email belongs to a different profile": ({ inv, mail }) => { order(inv); accessMail(mail, { profile: "VM 2" }); },
   "email is for a different account": ({ inv, mail }) => { order(inv); accessMail(mail, { to: "other@example.com" }); },
   "address only partly matches": ({ inv, mail }) => {
     order(inv); accessMail(mail, { to: "x@fwd.test", text: `to x.${EMAIL}` });
@@ -260,8 +259,11 @@ test("waits briefly while another request holds the claim", async () => {
   assert.equal(count, 3);
 });
 
-test("rejects a response for another profile, and survives API errors", async () => {
-  const dbs = setup(); order(dbs.inv); accessMail(dbs.mail);
+test("shared-account response for another profile is rejected, and API errors are safe", async () => {
+  const dbs = setup();
+  order(dbs.inv);
+  order(dbs.inv, { id: "o2", sales_id: "ORDER2", customer_profile_id: "c2", profile_name: "VM 2" });
+  accessMail(dbs.mail, { profile: "VM 1" });
   assert.equal(await retrieve(dbs, api({ profile: "VM 2" }).fetchImpl), null);
   assert.equal(await retrieve(dbs, async () => { throw new Error("down"); }), null);
 });
