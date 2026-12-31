@@ -1,9 +1,9 @@
 /**
  * Netflix Access Code fallback.
  *
- * Picks the one mailbox entry that belongs to this order (account email AND
- * profile name), then asks the existing temp-mail retrieval endpoint for the
- * code. That endpoint keeps sole ownership of the one-time claim and cache.
+ * Resolves the mailbox entry using email alone for sole-customer accounts,
+ * and email plus profile name for shared accounts. The existing temp-mail
+ * endpoint retains sole ownership of the one-time claim and cache.
  *
  * Every doubt returns null. The browser never sees an email id, link or address.
  */
