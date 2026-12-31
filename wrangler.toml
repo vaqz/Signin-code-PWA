@@ -13,3 +13,10 @@ database_id = "fa8b4a9d-390f-4abf-88d8-a9ee75ec770e"
 binding = "MAIL_DB"
 database_name = "temp-mail-d1"
 database_id = "3da3f829-75e9-40c3-80c6-29db1a019e06"
+
+# Attempt limits (separate database, no customer data). Without this binding the
+# customer endpoint refuses every request. Table: migrations/rate-limit/.
+[[d1_databases]]
+binding = "RATE_LIMIT_DB"
+database_name = "signin-code-rate-limits"
+database_id = "cfe65d3a-c4fe-4e28-9f18-a2ffb87222f8"

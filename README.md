@@ -39,7 +39,7 @@ Attach the custom domain only after the preview is tested.
 
 ## Security notes
 
-Do not put service tokens, mailbox credentials, or other secrets in frontend files. The customer endpoint returns only the sign-in code associated with a verified order. The internal endpoint requires a separate server-side bearer token.
+Do not put service tokens, mailbox credentials, or other secrets in frontend files. The customer endpoint returns only a sign-in code or Netflix access code associated with a verified order. The internal endpoint requires a separate server-side bearer token.
 
 ## Protected Account Inventory integration
 
@@ -55,3 +55,25 @@ Do not expose either secret in frontend code. The internal endpoint reuses the e
 ## Administrator-only restricted retrieval
 
 The customer-facing `POST /api/verify-order` eligibility rules are unchanged. The token-protected internal `POST /api/internal/verify-order` endpoint can accept `allowRestricted: true` only from the authenticated Account Inventory Worker. Account Inventory must first consume a one-time, five-minute administrator-session grant scoped to one linked Sales ID. This internal override bypasses the order's expiry/refund eligibility cutoff only; it does not bypass Sales ID lookup, mailbox matching, OTP extraction, or authentication. Never expose the internal token or override flag in browser code.
+
+## Attempt limits and generic answers
+
+`POST /api/verify-order` needs only `{ "salesId": "..." }`. Because Sales IDs are short numbers, guessing is limited on the server:
+
+- **Per IP:** every request counts, including successful ones.
+- **Per Sales ID:** requests that return no code count, whether or not the order exists.
+- Cooldowns get longer each time. Numbers are in `functions/lib/attempt-limits.js`. Blocked requests get HTTP 429 with `Retry-After`.
+- When there is no code, customers always get the same answer. It does not say whether the order exists, is expired or refunded, or simply has no new email.
+- **Setup:** a separate D1 database bound as `RATE_LIMIT_DB` with `migrations/rate-limit/0001_verify_attempts.sql` applied, plus the existing `INVENTORY_INTERNAL_TOKEN` secret, which also keys the hashes of IPs and Sales IDs. If either is missing the endpoint answers 502 and returns no codes.
+
+The internal endpoint uses its bearer token, is not limited and keeps its specific answers.
+
+## Netflix Access Code fallback
+
+If `POST /api/verify-order` finds no sign-in code for an eligible Netflix order (`Netflix`, `NETX Solo`, `NETX SH`), it looks for an access-code email from the last 15 minutes and calls the existing temp-mail endpoint `POST /api/access-codes/:id/retrieve`. Matching is hybrid: email-only when the account is associated with one customer (including multiple orders positively linked to that same customer); email plus profile name when multiple customers share the account. Shared-account requests are refused when the order has no profile name, when any order on the account has no customer identity, or when another customer has the same profile name or none recorded. Access-code emails are never read as sign-in codes for these orders. The temp-mail endpoint retains its existing one-time claim and cache; hh.vaqzmobiz.com is unaffected.
+
+The fallback never returns a code when the inventory cannot establish a safe customer match. The internal Account Inventory endpoint does not use the fallback.
+
+Run tests with `node --test` (Node 22.13 or newer).
+
+Note: the profile-name pattern in `functions/lib/access-code.js` mirrors `parseAccessCodeEmail` in temp-mail. Change both together.

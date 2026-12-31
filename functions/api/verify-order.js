@@ -1,3 +1,6 @@
+import { isAccessCodeEmail, isNetflixService, retrieveAccessCode } from "../lib/access-code.js";
+import { createAttemptLimits } from "../lib/attempt-limits.js";
+
 export async function onRequestPost(context) {
   const request = context.request;
   const origin = request.headers.get("Origin");
@@ -12,6 +15,35 @@ export async function onRequestPost(context) {
     }
   }
 
+  // The internal endpoint has already checked its own bearer token. Everyone
+  // else is rate limited. Without working limits, refuse to answer at all.
+  const isCustomer = context.internalRequest !== true;
+  let limits = null;
+  if (isCustomer) {
+    const { RATE_LIMIT_DB, INVENTORY_INTERNAL_TOKEN } = context.env;
+    if (!RATE_LIMIT_DB || !INVENTORY_INTERNAL_TOKEN) {
+      console.error("verify-order: attempt limits are not configured");
+      return unavailable();
+    }
+    try {
+      limits = await createAttemptLimits({
+        db: RATE_LIMIT_DB,
+        secret: INVENTORY_INTERNAL_TOKEN,
+        ip: request.headers.get("CF-Connecting-IP")
+      });
+      const wait = await limits.request();
+      if (wait) return tooManyAttempts(wait);
+    } catch (err) {
+      console.error("verify-order limits failed:", err?.name || "Error");
+      return unavailable();
+    }
+  }
+
+  // Customers get one identical answer whenever there is no code, so it does
+  // not reveal whether an Order Number exists, is expired or has no new email.
+  // The internal endpoint keeps its specific answers.
+  const noCode = (internalAnswer) => json(isCustomer ? NO_CODE_ANSWER : internalAnswer, 200);
+
   let body;
   try {
     const raw = await request.text();
@@ -23,7 +55,7 @@ export async function onRequestPost(context) {
     return json({ ok: false, verified: false, message: "Invalid request." }, 400);
   }
 
-  const salesId = String(body.salesId || "").trim().toUpperCase();
+  const salesId = String(body?.salesId || "").trim().toUpperCase();
 
   if (!salesId || salesId.length > 64) {
     return json({ ok: false, verified: false, message: "Enter a valid Sales ID." }, 400);
@@ -31,13 +63,19 @@ export async function onRequestPost(context) {
 
   const { INVENTORY_DB, MAIL_DB } = context.env;
   if (!INVENTORY_DB || !MAIL_DB) {
-    return json({ ok: false, verified: false, message: "Verification is temporarily unavailable." }, 502);
+    return unavailable();
   }
 
   try {
+    if (limits) {
+      const wait = await limits.attempt(salesId);
+      if (wait) return tooManyAttempts(wait);
+    }
+
     const inventory = await INVENTORY_DB.prepare(
-      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip
+      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip, s.name service_name
        FROM inventory i LEFT JOIN customer_profiles cp ON cp.id = i.customer_profile_id
+       LEFT JOIN services s ON s.id = i.service_id
        WHERE i.sales_id = ? LIMIT 1`
     )
       .bind(salesId)
@@ -48,11 +86,11 @@ export async function onRequestPost(context) {
       "This Order number is unavailable. If your subscription is active, please contact support.";
 
     if (!inventory) {
-      return json({
+      return noCode({
         ok: true,
         verified: false,
         message: unavailableMessage
-      }, 200);
+      });
     }
 
     // Enforce the cutoff when a valid expiry date is available. Some older,
@@ -79,17 +117,19 @@ export async function onRequestPost(context) {
       : (remainingDays !== null && remainingDays <= 1) ? "expiry_cutoff"
       : null;
     if (restriction && context.internalAdminOverride !== true) {
-      return json({
+      return noCode({
         ok: true,
         verified: false,
         message: unavailableMessage,
-        ...(context.internalRequest === true ? { restricted: true, restriction } : {})
-      }, 200);
+        restricted: true,
+        restriction
+      });
     }
 
     // Prefer TOTP if otp_url contains a secret
     const totpCode = await generateTotpFromUrl(inventory.otp_url);
     if (totpCode) {
+      if (limits) await limits.succeeded();
       return json({
         ok: true,
         verified: true,
@@ -104,12 +144,12 @@ export async function onRequestPost(context) {
     // inventory record's linked account_email.
     const email = String(inventory.account_email || "").trim().toLowerCase();
     if (!email || !email.includes("@")) {
-      return json({
+      return noCode({
         ok: true,
         verified: true,
         code: null,
         message: "No email is linked to this Sales ID."
-      }, 200);
+      });
     }
 
     // Search a wider recent window for existing services, then apply Loklok's
@@ -147,8 +187,14 @@ export async function onRequestPost(context) {
       .bind(fifteenMinutesAgo, email, emailPattern, emailPattern, emailPattern, (isVipInventoryRecord(inventory.is_vip) || isVipInventoryRecord(inventory.customer_is_vip)) ? 1 : 0, email)
       .all();
 
+    // Customer Netflix requests: an access-code email contains a link, not a
+    // sign-in code. Skip it here so digits in its greeting or links cannot be
+    // mistaken for a sign-in code and block the fallback below.
+    const canUseAccessCode = isCustomer && isNetflixService(inventory.service_name);
+    const signInEmails = (results || []).filter((row) => !canUseAccessCode || !isAccessCodeEmail(row.subject));
+
     let code = null;
-    for (const row of results || []) {
+    for (const row of signInEmails) {
       const sender = String(row.from_address || "").trim().toLowerCase();
       const subject = String(row.subject || "").trim().toLowerCase();
       const receivedAt = Number(row.received_at || 0);
@@ -184,7 +230,7 @@ export async function onRequestPost(context) {
     // The SQL result set contains public messages matching the linked address,
     // plus private messages delivered directly to the linked address for VIPs.
     if (!code) {
-      for (const row of results || []) {
+      for (const row of signInEmails) {
         const sender = String(row.from_address || "").trim().toLowerCase();
         const subject = String(row.subject || "").trim().toLowerCase();
         const receivedAt = Number(row.received_at || 0);
@@ -206,18 +252,65 @@ export async function onRequestPost(context) {
       }
     }
 
+    // Customer requests only: fall back to the Netflix Access Code once every
+    // eligibility check above has passed and no sign-in code was found.
+    if (!code && canUseAccessCode) {
+      const accessCode = await retrieveAccessCode({ inventoryDb: INVENTORY_DB, mailDb: MAIL_DB, salesId });
+      if (accessCode) {
+        await limits.succeeded();
+        return json({
+          ok: true,
+          verified: true,
+          code: accessCode,
+          codeType: "access",
+          message: "Code retrieved."
+        }, 200);
+      }
+    }
+
+    if (!code) {
+      return noCode({
+        ok: true,
+        verified: true,
+        code: null,
+        message: "No recent sign-in code found. Please request a new code and try again."
+      });
+    }
+
+    if (limits) await limits.succeeded();
     return json({
       ok: true,
       verified: true,
-      code: code || null,
-      message: code
-        ? "Code retrieved."
-        : "No recent sign-in code found. Please request a new code and try again."
+      code,
+      message: "Code retrieved."
     }, 200);
   } catch (err) {
-    console.error("verify-order error:", err);
-    return json({ ok: false, verified: false, message: "Verification is temporarily unavailable." }, 502);
+    // The name only: error details could contain addresses or email content.
+    console.error("verify-order error:", err?.name || "Error");
+    return unavailable();
   }
+}
+
+const NO_CODE_ANSWER = {
+  ok: true,
+  verified: false,
+  message: "We couldn't find a code for this Order number. Check the number, request a new code from the service, then try again in a minute. If it still doesn't work, contact support."
+};
+
+function unavailable() {
+  return json({ ok: false, verified: false, message: "Verification is temporarily unavailable." }, 502);
+}
+
+function tooManyAttempts(seconds) {
+  const minutes = Math.ceil(seconds / 60);
+  const wait = minutes >= 120 ? `${Math.ceil(minutes / 60)} hours` : minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  const response = json({
+    ok: false,
+    verified: false,
+    message: `Too many attempts. Please try again in about ${wait}, or contact support.`
+  }, 429);
+  response.headers.set("Retry-After", String(seconds));
+  return response;
 }
 
 /**

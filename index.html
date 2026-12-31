@@ -64,7 +64,7 @@
       </form>
       <div id="status" class="status" role="status" aria-live="polite"></div>
       <div id="code-box" class="code-box" aria-live="polite">
-        <div class="code-label">Your sign-in code</div>
+        <div class="code-label" id="code-label">Your sign-in code</div>
         <div class="code-value" id="code-value">————</div>
         <div class="code-actions">
           <button type="button" class="secondary" id="copy-button">Copy code</button>
@@ -90,8 +90,9 @@
       codeBox.classList.remove("show");
     }
 
-    function showCode(code) {
+    function showCode(code, codeType) {
       statusBox.className = "status";
+      document.querySelector("#code-label").textContent = codeType === "access" ? "Your access code" : "Your sign-in code";
       codeValue.textContent = code;
       codeBox.classList.add("show");
     }
@@ -129,6 +130,11 @@
         });
         const result = await response.json();
 
+        if (response.status === 429 && result?.message) {
+          showStatus(result.message, "error");
+          return;
+        }
+
         if (!response.ok || !result || typeof result.verified !== "boolean") {
           throw new Error("Invalid verification response");
         }
@@ -142,7 +148,7 @@
         }
 
         if (result.code) {
-          showCode(result.code);
+          showCode(result.code, result.codeType);
           return;
         }
 
