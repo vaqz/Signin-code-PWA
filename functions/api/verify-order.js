@@ -255,12 +255,7 @@ export async function onRequestPost(context) {
     // Customer requests only: fall back to the Netflix Access Code once every
     // eligibility check above has passed and no sign-in code was found.
     if (!code && canUseAccessCode) {
-      const accessCode = await retrieveAccessCode({
-        inventoryDb: INVENTORY_DB,
-        mailDb: MAIL_DB,
-        salesId,
-        accessToken: context.env.ACCESS_CODES_TOKEN
-      });
+      const accessCode = await retrieveAccessCode({ inventoryDb: INVENTORY_DB, mailDb: MAIL_DB, salesId });
       if (accessCode) {
         await limits.succeeded();
         return json({

@@ -144,7 +144,7 @@ async function findEntry(inventoryDb, mailDb, owner, now) {
   }) || null;
 }
 
-async function requestCode(entry, profile, accessToken, fetchImpl, wait) {
+async function requestCode(entry, profile, fetchImpl, wait) {
   const url = `${RETRIEVE_URL}/${encodeURIComponent(entry.id)}/retrieve`;
   // "processing" means someone else already holds the claim. Asking again only
   // reads the cached result; it never opens the one-time link a second time.
@@ -152,7 +152,7 @@ async function requestCode(entry, profile, accessToken, fetchImpl, wait) {
     if (attempt > 0) await wait(2000);
     const response = await fetchImpl(url, {
       method: "POST",
-      headers: { Accept: "application/json", Authorization: `Bearer ${accessToken}` },
+      headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(15000)
     });
     if (!response.ok) return null;
@@ -169,21 +169,16 @@ export async function retrieveAccessCode({
   inventoryDb,
   mailDb,
   salesId,
-  accessToken,
   fetchImpl = (...args) => fetch(...args),
   wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Math.floor(Date.now() / 1000)
 }) {
-  if (!accessToken) {
-    console.error("access-code fallback: ACCESS_CODES_TOKEN is not configured");
-    return null;
-  }
   try {
     const owner = await resolveOwner(inventoryDb, salesId);
     if (!owner) return null;
     const entry = await findEntry(inventoryDb, mailDb, owner, now);
     if (!entry) return null;
-    return await requestCode(entry, owner.matchMode === "profile" ? owner.profile : null, accessToken, fetchImpl, wait);
+    return await requestCode(entry, owner.matchMode === "profile" ? owner.profile : null, fetchImpl, wait);
   } catch (error) {
     console.error("access-code fallback failed:", error?.name || "Error");
     return null;

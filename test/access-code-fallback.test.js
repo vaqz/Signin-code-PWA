@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { onRequestPost as internalPost } from "../functions/api/internal/verify-order.js";
-import { ACCESS_TOKEN, EMAIL, NOW, accessMail, api, call, order, retrieve, setup } from "../test-support/harness.js";
+import { EMAIL, NOW, accessMail, api, call, order, retrieve, setup } from "../test-support/harness.js";
 
 test("returns the access code when there is no sign-in code", async () => {
   const dbs = setup(); order(dbs.inv); accessMail(dbs.mail);
@@ -236,27 +236,4 @@ test("the customer response exposes only the code, never mailbox details", async
   const body = await call(dbs, api({ link: "https://www.netflix.com/secret", message: "x" }).fetchImpl);
   assert.deepEqual(Object.keys(body).sort(), ["code", "codeType", "message", "ok", "verified"]);
   assert.doesNotMatch(JSON.stringify(body), /@|https?:|m1|VM/);
-});
-
-test("the server credential is sent to temp-mail and never reaches the browser or logs", async (t) => {
-  const logs = ["log", "warn", "error"].map((name) => t.mock.method(console, name, () => {}));
-  const dbs = setup(); order(dbs.inv); accessMail(dbs.mail);
-  const sent = [];
-  const body = await call(dbs, async (url, init) => { sent.push(init.headers.Authorization); return api().fetchImpl(url); });
-  assert.deepEqual(sent, [`Bearer ${ACCESS_TOKEN}`]);
-  const refused = await call(dbs, async () => new Response('{"error":"Unauthorized."}', { status: 401 }));
-  assert.equal(refused.code, undefined);
-  const seen = JSON.stringify([body, refused, logs.map((l) => l.mock.calls.map((c) => c.arguments))]);
-  assert.doesNotMatch(seen, new RegExp(`${ACCESS_TOKEN}|Unauthorized`));
-});
-
-test("without the credential the fallback finds nothing, and sign-in codes still work", async (t) => {
-  t.mock.method(console, "error", () => {});
-  const dbs = setup(); order(dbs.inv); accessMail(dbs.mail);
-  const { calls, fetchImpl } = api();
-  assert.equal((await call(dbs, fetchImpl, { env: { ACCESS_CODES_TOKEN: undefined } })).code, undefined);
-  assert.equal(calls.length, 0);
-  dbs.mail.prepare("INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-    "s1", "info@account.netflix.com", EMAIL, "Netflix sign-in code", NOW() - 30, "", "Enter this code to sign in 1357", 1);
-  assert.equal((await call(dbs, fetchImpl, { env: { ACCESS_CODES_TOKEN: undefined } })).code, "1357");
 });
