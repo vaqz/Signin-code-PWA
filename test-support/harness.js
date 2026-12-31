@@ -21,21 +21,18 @@ export function d1(db) {
 
 export const NOW = () => Math.floor(Date.now() / 1000);
 export const EMAIL = "acct_one@example.com";
-// Invented Customer IDs in the real format.
-export const CODES = { c1: "VM-CUS-A1B2C3D4E5F6", c2: "VM-CUS-0F1E2D3C4B5A" };
 
 export function setup() {
   const inv = new DatabaseSync(":memory:");
   inv.exec(`
     CREATE TABLE services (id TEXT PRIMARY KEY, name TEXT);
-    CREATE TABLE customer_profiles (id TEXT PRIMARY KEY, is_vip INTEGER, customer_code TEXT);
+    CREATE TABLE customer_profiles (id TEXT PRIMARY KEY, is_vip INTEGER);
     CREATE TABLE inventory_profile_lifecycle (inventory_id TEXT PRIMARY KEY, state TEXT);
     CREATE TABLE inventory (id TEXT PRIMARY KEY, sales_id TEXT, service_id TEXT, account_email TEXT,
       profile_name TEXT, otp_url TEXT, expiry_date TEXT, original_start_date TEXT, term_months INTEGER,
       legacy_status TEXT, renewal_decision TEXT, is_vip INTEGER, customer_profile_id TEXT, archived_at TEXT,
       master_account_id TEXT);
     INSERT INTO services VALUES ('nf', 'NETX SH'), ('dp', 'Disney');
-    INSERT INTO customer_profiles VALUES ('c1', 0, '${CODES.c1}'), ('c2', 0, '${CODES.c2}'), ('c3', 0, NULL);
   `);
   const mail = new DatabaseSync(":memory:");
   mail.exec(`CREATE TABLE emails (id TEXT PRIMARY KEY, from_address TEXT, to_address TEXT, subject TEXT,
@@ -96,8 +93,8 @@ export async function send(dbs, { body, ip = "203.0.113.7", fetchImpl = async ()
   }
 }
 
-/** A correctly verified customer request; returns the parsed answer. */
+/** A customer request for ORDER1; returns the parsed answer. */
 export async function call(dbs, fetchImpl, options = {}) {
-  const response = await send(dbs, { body: { salesId: "order1", customerId: CODES.c1 }, fetchImpl, ...options });
+  const response = await send(dbs, { body: { salesId: "order1" }, fetchImpl, ...options });
   return await response.json();
 }

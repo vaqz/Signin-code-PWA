@@ -12,14 +12,14 @@ const STRIKE_MEMORY_SECONDS = 24 * HOUR;
 const KEEP_SECONDS = 2 * 24 * HOUR;
 
 export const LIMITS = {
-  // Every request from one connection, successful or not.
-  ipRequests: { max: 40, window: 10 * MINUTE, cooldowns: [10 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR] },
-  // Failed attempts from one connection, across all Sales IDs. Mobile networks
-  // share IPs between customers, so this is not set to just a handful.
-  ipFailures: { max: 12, window: HOUR, cooldowns: [15 * MINUTE, HOUR, 6 * HOUR, 24 * HOUR] },
-  // Failed attempts on one Sales ID, from anywhere. Capped at one hour because
-  // a stranger can trigger it; the Customer ID itself is too long to guess.
-  orderFailures: { max: 6, window: HOUR, cooldowns: [5 * MINUTE, 15 * MINUTE, HOUR, HOUR] }
+  // Every request from one connection, including successful ones: with only a
+  // Sales ID to check, a lucky guess looks the same as a real customer. Mobile
+  // networks share IPs between customers, so this is not set to just a handful.
+  ip: { max: 30, window: HOUR, cooldowns: [15 * MINUTE, HOUR, 6 * HOUR, 24 * HOUR] },
+  // Requests for one Sales ID that returned no code, from anywhere. Unknown and
+  // real orders count the same. Capped at one hour because a stranger can
+  // trigger it for someone else's order.
+  order: { max: 10, window: HOUR, cooldowns: [5 * MINUTE, 15 * MINUTE, HOUR, HOUR] }
 };
 
 // All expressions on the right-hand side read the row as it was before this
@@ -74,10 +74,8 @@ export function clientNetwork(ip) {
 }
 
 export async function createAttemptLimits({ db, secret, ip, now = Math.floor(Date.now() / 1000) }) {
-  const network = clientNetwork(ip);
-  const ipRequests = await bucketName(secret, "ipRequests", network);
-  const ipFailures = await bucketName(secret, "ipFailures", network);
-  let orderFailures = null;
+  const ipBucket = await bucketName(secret, "ip", clientNetwork(ip));
+  let orderBucket = null;
 
   /** Count one attempt. Returns seconds left to wait, or 0 when allowed. */
   async function count(kind, bucket) {
@@ -89,10 +87,6 @@ export async function createAttemptLimits({ db, secret, ip, now = Math.floor(Dat
     return Math.max(0, Number(row.blocked_until) - now);
   }
 
-  const giveBack = (bucket) => db.prepare(
-    "UPDATE verify_attempts SET attempts = MAX(0, attempts - 1) WHERE bucket = ? AND blocked_until <= ?"
-  ).bind(bucket, now).run();
-
   return {
     /** Call first, for every request. */
     async request() {
@@ -100,26 +94,18 @@ export async function createAttemptLimits({ db, secret, ip, now = Math.floor(Dat
         await db.prepare("DELETE FROM verify_attempts WHERE updated_at < ? AND blocked_until < ?")
           .bind(now - KEEP_SECONDS, now).run();
       }
-      return count("ipRequests", ipRequests);
+      return count("ip", ipBucket);
     },
-    /** Call before looking anything up. Counts as failed until succeeded(). */
+    /** Call before looking the order up. Counts as failed until succeeded(). */
     async attempt(salesId) {
-      const ipWait = await count("ipFailures", ipFailures);
-      if (ipWait) return ipWait;
-      orderFailures = await bucketName(secret, "orderFailures", salesId);
-      const orderWait = await count("orderFailures", orderFailures);
-      // Someone else may have caused this cooldown; do not also punish the IP.
-      if (orderWait) await giveBack(ipFailures);
-      return orderWait;
+      orderBucket = await bucketName(secret, "order", salesId);
+      return count("order", orderBucket);
     },
-    /**
-     * The attempt was legitimate. Earlier failures still count. During rollout
-     * a Sales ID alone may just be a lucky guess, so it still counts against
-     * the IP; otherwise someone could walk through every Sales ID in order.
-     */
-    async succeeded(verified) {
-      if (verified) await giveBack(ipFailures);
-      await giveBack(orderFailures);
+    /** A code was found, so do not count this against the Sales ID. */
+    async succeeded() {
+      await db.prepare(
+        "UPDATE verify_attempts SET attempts = MAX(0, attempts - 1) WHERE bucket = ? AND blocked_until <= ?"
+      ).bind(orderBucket, now).run();
     }
   };
 }

@@ -1,6 +1,5 @@
 import { isAccessCodeEmail, isNetflixService, retrieveAccessCode } from "../lib/access-code.js";
 import { createAttemptLimits } from "../lib/attempt-limits.js";
-import { checkCustomerId, isVerificationRequired } from "../lib/customer-verification.js";
 
 export async function onRequestPost(context) {
   const request = context.request;
@@ -40,6 +39,11 @@ export async function onRequestPost(context) {
     }
   }
 
+  // Customers get one identical answer whenever there is no code, so it does
+  // not reveal whether an Order Number exists, is expired or has no new email.
+  // The internal endpoint keeps its specific answers.
+  const noCode = (internalAnswer) => json(isCustomer ? NO_CODE_ANSWER : internalAnswer, 200);
+
   let body;
   try {
     const raw = await request.text();
@@ -52,20 +56,9 @@ export async function onRequestPost(context) {
   }
 
   const salesId = String(body?.salesId || "").trim().toUpperCase();
-  const customerId = String(body?.customerId || "").trim();
 
   if (!salesId || salesId.length > 64) {
     return json({ ok: false, verified: false, message: "Enter a valid Sales ID." }, 400);
-  }
-
-  // Answered before any lookup, so it reveals nothing about the order.
-  const mustVerify = isCustomer && isVerificationRequired(context.env);
-  if (mustVerify && !customerId) {
-    return json({
-      ok: true,
-      verified: false,
-      message: "Enter your Customer ID as well. If you don't have it, contact support with your Order number."
-    }, 200);
   }
 
   const { INVENTORY_DB, MAIL_DB } = context.env;
@@ -80,7 +73,7 @@ export async function onRequestPost(context) {
     }
 
     const inventory = await INVENTORY_DB.prepare(
-      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip, cp.customer_code, s.name service_name
+      `SELECT i.account_email, i.otp_url, i.expiry_date, i.original_start_date, i.term_months, i.legacy_status, i.renewal_decision, i.is_vip, cp.is_vip customer_is_vip, s.name service_name
        FROM inventory i LEFT JOIN customer_profiles cp ON cp.id = i.customer_profile_id
        LEFT JOIN services s ON s.id = i.service_id
        WHERE i.sales_id = ? LIMIT 1`
@@ -92,34 +85,13 @@ export async function onRequestPost(context) {
     const unavailableMessage =
       "This Order number is unavailable. If your subscription is active, please contact support.";
 
-    // Check the Customer ID before revealing anything about the order. An
-    // unknown order, a wrong ID and a record without a usable ID all get the
-    // same answer. Only the server log says which records need fixing.
-    let customerVerified = false;
-    if (isCustomer && (mustVerify || customerId)) {
-      const result = inventory ? await checkCustomerId(customerId, inventory.customer_code) : "mismatch";
-      if (result === "not_configured") {
-        console.warn("verify-order: order has no usable Customer ID; link it to a customer profile in Account Inventory");
-      }
-      if (result !== "verified") {
-        return json({
-          ok: true,
-          verified: false,
-          message: "We couldn't verify those details. Check your Order number and Customer ID. If they are correct, contact support so we can check or update your customer record."
-        }, 200);
-      }
-      customerVerified = true;
-    }
-
     if (!inventory) {
-      return json({
+      return noCode({
         ok: true,
         verified: false,
         message: unavailableMessage
-      }, 200);
+      });
     }
-
-    if (limits) await limits.succeeded(customerVerified);
 
     // Enforce the cutoff when a valid expiry date is available. Some older,
     // migrated active records have no expiry metadata; do not disable those
@@ -145,17 +117,19 @@ export async function onRequestPost(context) {
       : (remainingDays !== null && remainingDays <= 1) ? "expiry_cutoff"
       : null;
     if (restriction && context.internalAdminOverride !== true) {
-      return json({
+      return noCode({
         ok: true,
         verified: false,
         message: unavailableMessage,
-        ...(context.internalRequest === true ? { restricted: true, restriction } : {})
-      }, 200);
+        restricted: true,
+        restriction
+      });
     }
 
     // Prefer TOTP if otp_url contains a secret
     const totpCode = await generateTotpFromUrl(inventory.otp_url);
     if (totpCode) {
+      if (limits) await limits.succeeded();
       return json({
         ok: true,
         verified: true,
@@ -170,12 +144,12 @@ export async function onRequestPost(context) {
     // inventory record's linked account_email.
     const email = String(inventory.account_email || "").trim().toLowerCase();
     if (!email || !email.includes("@")) {
-      return json({
+      return noCode({
         ok: true,
         verified: true,
         code: null,
         message: "No email is linked to this Sales ID."
-      }, 200);
+      });
     }
 
     // Search a wider recent window for existing services, then apply Loklok's
@@ -280,11 +254,10 @@ export async function onRequestPost(context) {
 
     // Customer requests only: fall back to the Netflix Access Code once every
     // eligibility check above has passed and no sign-in code was found.
-    // An access code always needs a verified Customer ID, also during rollout.
-    const tryAccessCode = !code && canUseAccessCode && customerVerified;
-    if (tryAccessCode) {
+    if (!code && canUseAccessCode) {
       const accessCode = await retrieveAccessCode({ inventoryDb: INVENTORY_DB, mailDb: MAIL_DB, salesId });
       if (accessCode) {
+        await limits.succeeded();
         return json({
           ok: true,
           verified: true,
@@ -295,23 +268,34 @@ export async function onRequestPost(context) {
       }
     }
 
+    if (!code) {
+      return noCode({
+        ok: true,
+        verified: true,
+        code: null,
+        message: "No recent sign-in code found. Please request a new code and try again."
+      });
+    }
+
+    if (limits) await limits.succeeded();
     return json({
       ok: true,
       verified: true,
-      code: code || null,
-      message: code
-        ? "Code retrieved."
-        : tryAccessCode
-          ? "No recent sign-in or access code found. Please request a new code and try again."
-          : canUseAccessCode
-            ? "No recent sign-in code found. To check for an access code too, enter your Customer ID."
-            : "No recent sign-in code found. Please request a new code and try again."
+      code,
+      message: "Code retrieved."
     }, 200);
   } catch (err) {
-    console.error("verify-order error:", err);
+    // The name only: error details could contain addresses or email content.
+    console.error("verify-order error:", err?.name || "Error");
     return unavailable();
   }
 }
+
+const NO_CODE_ANSWER = {
+  ok: true,
+  verified: false,
+  message: "We couldn't find a code for this Order number. Check the number, request a new code from the service, then try again in a minute. If it still doesn't work, contact support."
+};
 
 function unavailable() {
   return json({ ok: false, verified: false, message: "Verification is temporarily unavailable." }, 502);

@@ -28,7 +28,6 @@
     button{width:100%;min-height:53px;border:0;border-radius:13px;margin-top:14px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:800;cursor:pointer}
     button:focus-visible{outline:3px solid white;outline-offset:3px}
     button:disabled{opacity:.6;cursor:not-allowed}
-    .next-field{margin-top:18px}
     .hint{font-size:13px;color:var(--muted);margin:10px 0 0}
     .status{display:none;margin-top:16px;padding:13px 14px;border-radius:12px;font-size:14px;overflow-wrap:anywhere}
     .status.show{display:block}.status.error{background:#351d24;color:#ffd8d3;border:1px solid #70404a}.status.info{background:#172b22;color:#d6ffe1;border:1px solid #315d42}
@@ -55,15 +54,12 @@
   <main>
     <div class="eyebrow">Order assistance</div>
     <h1>Sign-in Code</h1>
-    <p class="intro">Enter your ORDER NUMBER and CUSTOMER ID to retrieve your sign-in code.</p>
+    <p class="intro">Enter the ORDER NUMBER from your purchase confirmation to retrieve your sign-in code.</p>
     <section class="panel" aria-labelledby="form-title">
       <form id="order-form" novalidate>
         <label for="order-number">Order number</label>
         <input id="order-number" name="orderNumber" type="text" placeholder="e.g. JVQ1ZPN3E" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" required>
         <p class="hint">Enter the complete Order number exactly as shown in your receipt.</p>
-        <label for="customer-id" class="next-field">Customer ID</label>
-        <input id="customer-id" name="customerId" type="text" placeholder="VM-CUS-…" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="customer-id-hint">
-        <p class="hint" id="customer-id-hint">Starts with VM-CUS. Keep it private. Don't have it? Message Vaqz Mobiz support with your Order number.</p>
         <button type="submit" id="submit-button">Get Sign-in code</button>
       </form>
       <div id="status" class="status" role="status" aria-live="polite"></div>
@@ -81,7 +77,6 @@
   <script>
     const form = document.querySelector("#order-form");
     const orderInput = document.querySelector("#order-number");
-    const customerInput = document.querySelector("#customer-id");
     const submitButton = document.querySelector("#submit-button");
     const statusBox = document.querySelector("#status");
     const codeBox = document.querySelector("#code-box");
@@ -131,7 +126,7 @@
           method: "POST",
           headers: { "Content-Type": "application/json" },
           cache: "no-store",
-          body: JSON.stringify({ salesId, customerId: customerInput.value.trim() })
+          body: JSON.stringify({ salesId })
         });
         const result = await response.json();
 

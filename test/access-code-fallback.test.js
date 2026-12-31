@@ -27,8 +27,8 @@ test("a sign-in code wins and no access code is retrieved", async () => {
 test("fails when neither method finds anything", async () => {
   const dbs = setup(); order(dbs.inv);
   const body = await call(dbs, api().fetchImpl);
-  assert.equal(body.code, null);
-  assert.match(body.message, /sign-in or access code/);
+  assert.equal(body.code, undefined);
+  assert.match(body.message, /couldn't find a code/);
 });
 
 for (const [name, fields] of [
@@ -49,8 +49,7 @@ test("non-Netflix orders on the same email get no Netflix code", async () => {
   const dbs = setup(); order(dbs.inv, { service_id: "dp" }); accessMail(dbs.mail);
   const { calls, fetchImpl } = api();
   const body = await call(dbs, fetchImpl);
-  assert.equal(body.code, null);
-  assert.equal(body.message, "No recent sign-in code found. Please request a new code and try again.");
+  assert.equal(body.code, undefined);
   assert.equal(calls.length, 0);
 });
 

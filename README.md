@@ -56,17 +56,17 @@ Do not expose either secret in frontend code. The internal endpoint reuses the e
 
 The customer-facing `POST /api/verify-order` eligibility rules are unchanged. The token-protected internal `POST /api/internal/verify-order` endpoint can accept `allowRestricted: true` only from the authenticated Account Inventory Worker. Account Inventory must first consume a one-time, five-minute administrator-session grant scoped to one linked Sales ID. This internal override bypasses the order's expiry/refund eligibility cutoff only; it does not bypass Sales ID lookup, mailbox matching, OTP extraction, or authentication. Never expose the internal token or override flag in browser code.
 
-## Customer verification and attempt limits
+## Attempt limits and generic answers
 
-`POST /api/verify-order` takes `{ "salesId": "...", "customerId": "VM-CUS-..." }`. The Customer ID is the existing `customer_profiles.customer_code`, shown as **VM Customer ID** in Account Inventory. It is compared on the server and is never returned or logged. Treat it like a password: send it only in the customer's own chat.
+`POST /api/verify-order` needs only `{ "salesId": "..." }`. Because Sales IDs are short numbers, guessing is limited on the server:
 
-- **Default:** both values are required. An unknown order, a wrong Customer ID and an order without a usable Customer ID all get the same answer.
-- **`CUSTOMER_VERIFICATION = "rollout"`:** a Sales ID alone still returns sign-in codes while Customer IDs are being sent out. Access codes always need the Customer ID, and a wrong Customer ID is always refused. Any other value means required.
-- **Limits:** per IP (all requests, and failures) and per Sales ID (failures), with longer cooldowns each time. Numbers are in `functions/lib/attempt-limits.js`. Blocked requests get HTTP 429 with `Retry-After`.
+- **Per IP:** every request counts, including successful ones.
+- **Per Sales ID:** requests that return no code count, whether or not the order exists.
+- Cooldowns get longer each time. Numbers are in `functions/lib/attempt-limits.js`. Blocked requests get HTTP 429 with `Retry-After`.
+- When there is no code, customers always get the same answer. It does not say whether the order exists, is expired or refunded, or simply has no new email.
 - **Setup:** a separate D1 database bound as `RATE_LIMIT_DB` with `migrations/rate-limit/0001_verify_attempts.sql` applied, plus the existing `INVENTORY_INTERNAL_TOKEN` secret, which also keys the hashes of IPs and Sales IDs. If either is missing the endpoint answers 502 and returns no codes.
-- **Merging customer profiles** in Account Inventory keeps only the target profile's Customer ID. Send that one to the customer again.
 
-The internal endpoint uses its bearer token and is not affected.
+The internal endpoint uses its bearer token, is not limited and keeps its specific answers.
 
 ## Netflix Access Code fallback
 

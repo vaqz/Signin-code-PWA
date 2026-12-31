@@ -21,8 +21,3 @@ database_id = "3da3f829-75e9-40c3-80c6-29db1a019e06"
 # binding = "RATE_LIMIT_DB"
 # database_name = "signin-code-rate-limits"
 # database_id = "<ID of the new database>"
-
-# Customer ID check. It is required unless this is exactly "rollout", which
-# still allows sign-in codes (never access codes) with only a Sales ID.
-# [vars]
-# CUSTOMER_VERIFICATION = "rollout"
