@@ -39,7 +39,7 @@ Attach the custom domain only after the preview is tested.
 
 ## Security notes
 
-Do not put service tokens, mailbox credentials, or other secrets in frontend files. The customer endpoint returns only the sign-in code associated with a verified order. The internal endpoint requires a separate server-side bearer token.
+Do not put service tokens, mailbox credentials, or other secrets in frontend files. The customer endpoint returns only a sign-in code or Netflix access code associated with a verified order. The internal endpoint requires a separate server-side bearer token.
 
 ## Protected Account Inventory integration
 
@@ -55,3 +55,13 @@ Do not expose either secret in frontend code. The internal endpoint reuses the e
 ## Administrator-only restricted retrieval
 
 The customer-facing `POST /api/verify-order` eligibility rules are unchanged. The token-protected internal `POST /api/internal/verify-order` endpoint can accept `allowRestricted: true` only from the authenticated Account Inventory Worker. Account Inventory must first consume a one-time, five-minute administrator-session grant scoped to one linked Sales ID. This internal override bypasses the order's expiry/refund eligibility cutoff only; it does not bypass Sales ID lookup, mailbox matching, OTP extraction, or authentication. Never expose the internal token or override flag in browser code.
+
+## Netflix Access Code fallback
+
+If `POST /api/verify-order` finds no sign-in code for an eligible Netflix order (`Netflix`, `NETX Solo`, `NETX SH`), it looks for an access-code email from the last 15 minutes and calls the existing temp-mail endpoint `POST /api/access-codes/:id/retrieve`. Matching is hybrid: email-only when the account is associated with one customer (including multiple orders positively linked to that same customer); email plus profile name when multiple customers share the account. Shared-account requests with a blank profile, unknown customer identity, or conflicting profile ownership are refused. The temp-mail endpoint retains its existing one-time claim and cache; hh.vaqzmobiz.com is unaffected.
+
+The fallback never returns a code when the inventory cannot establish a safe customer match. The internal Account Inventory endpoint does not use the fallback.
+
+Run tests with `node --test` (Node 22.13 or newer).
+
+Note: the profile-name pattern in `functions/lib/access-code.js` mirrors `parseAccessCodeEmail` in temp-mail. Change both together.
