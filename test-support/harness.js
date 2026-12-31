@@ -19,6 +19,7 @@ export function d1(db) {
   };
 }
 
+export const ACCESS_TOKEN = "test-access-token";
 export const NOW = () => Math.floor(Date.now() / 1000);
 export const EMAIL = "acct_one@example.com";
 
@@ -71,7 +72,7 @@ export function api(response = {}) {
 }
 
 export const retrieve = ({ inv, mail }, fetchImpl, salesId = "ORDER1") =>
-  retrieveAccessCode({ inventoryDb: d1(inv), mailDb: d1(mail), salesId, fetchImpl, wait: async () => {} });
+  retrieveAccessCode({ inventoryDb: d1(inv), mailDb: d1(mail), salesId, accessToken: ACCESS_TOKEN, fetchImpl, wait: async () => {} });
 
 /** POST to the endpoint and return the whole response. */
 export async function send(dbs, { body, ip = "203.0.113.7", fetchImpl = async () => { throw new Error("no network"); },
@@ -85,7 +86,7 @@ export async function send(dbs, { body, ip = "203.0.113.7", fetchImpl = async ()
       }),
       env: {
         INVENTORY_DB: d1(dbs.inv), MAIL_DB: d1(dbs.mail), RATE_LIMIT_DB: d1(dbs.limits),
-        INVENTORY_INTERNAL_TOKEN: "t", ...env
+        INVENTORY_INTERNAL_TOKEN: "t", ACCESS_CODES_TOKEN: ACCESS_TOKEN, ...env
       }
     });
   } finally {
