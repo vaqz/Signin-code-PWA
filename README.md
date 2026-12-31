@@ -56,6 +56,18 @@ Do not expose either secret in frontend code. The internal endpoint reuses the e
 
 The customer-facing `POST /api/verify-order` eligibility rules are unchanged. The token-protected internal `POST /api/internal/verify-order` endpoint can accept `allowRestricted: true` only from the authenticated Account Inventory Worker. Account Inventory must first consume a one-time, five-minute administrator-session grant scoped to one linked Sales ID. This internal override bypasses the order's expiry/refund eligibility cutoff only; it does not bypass Sales ID lookup, mailbox matching, OTP extraction, or authentication. Never expose the internal token or override flag in browser code.
 
+## Customer verification and attempt limits
+
+`POST /api/verify-order` takes `{ "salesId": "...", "customerId": "VM-CUS-..." }`. The Customer ID is the existing `customer_profiles.customer_code`, shown as **VM Customer ID** in Account Inventory. It is compared on the server and is never returned or logged. Treat it like a password: send it only in the customer's own chat.
+
+- **Default:** both values are required. An unknown order, a wrong Customer ID and an order without a usable Customer ID all get the same answer.
+- **`CUSTOMER_VERIFICATION = "rollout"`:** a Sales ID alone still returns sign-in codes while Customer IDs are being sent out. Access codes always need the Customer ID, and a wrong Customer ID is always refused. Any other value means required.
+- **Limits:** per IP (all requests, and failures) and per Sales ID (failures), with longer cooldowns each time. Numbers are in `functions/lib/attempt-limits.js`. Blocked requests get HTTP 429 with `Retry-After`.
+- **Setup:** a separate D1 database bound as `RATE_LIMIT_DB` with `migrations/rate-limit/0001_verify_attempts.sql` applied, plus the existing `INVENTORY_INTERNAL_TOKEN` secret, which also keys the hashes of IPs and Sales IDs. If either is missing the endpoint answers 502 and returns no codes.
+- **Merging customer profiles** in Account Inventory keeps only the target profile's Customer ID. Send that one to the customer again.
+
+The internal endpoint uses its bearer token and is not affected.
+
 ## Netflix Access Code fallback
 
 If `POST /api/verify-order` finds no sign-in code for an eligible Netflix order (`Netflix`, `NETX Solo`, `NETX SH`), it looks for an access-code email from the last 15 minutes and calls the existing temp-mail endpoint `POST /api/access-codes/:id/retrieve`. Matching is hybrid: email-only when the account is associated with one customer (including multiple orders positively linked to that same customer); email plus profile name when multiple customers share the account. Shared-account requests are refused when the order has no profile name, when any order on the account has no customer identity, or when another customer has the same profile name or none recorded. Access-code emails are never read as sign-in codes for these orders. The temp-mail endpoint retains its existing one-time claim and cache; hh.vaqzmobiz.com is unaffected.

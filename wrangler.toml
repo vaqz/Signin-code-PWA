@@ -13,3 +13,16 @@ database_id = "fa8b4a9d-390f-4abf-88d8-a9ee75ec770e"
 binding = "MAIL_DB"
 database_name = "temp-mail-d1"
 database_id = "3da3f829-75e9-40c3-80c6-29db1a019e06"
+
+# Attempt limits. REQUIRED before this version goes live: without it the
+# customer endpoint refuses every request. Create a separate D1 database, apply
+# migrations/rate-limit/0001_verify_attempts.sql to it, then fill in its ID.
+# [[d1_databases]]
+# binding = "RATE_LIMIT_DB"
+# database_name = "signin-code-rate-limits"
+# database_id = "<ID of the new database>"
+
+# Customer ID check. It is required unless this is exactly "rollout", which
+# still allows sign-in codes (never access codes) with only a Sales ID.
+# [vars]
+# CUSTOMER_VERIFICATION = "rollout"
