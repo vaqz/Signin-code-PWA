@@ -14,10 +14,9 @@ binding = "MAIL_DB"
 database_name = "temp-mail-d1"
 database_id = "3da3f829-75e9-40c3-80c6-29db1a019e06"
 
-# Attempt limits. REQUIRED before this version goes live: without it the
-# customer endpoint refuses every request. Create a separate D1 database, apply
-# migrations/rate-limit/0001_verify_attempts.sql to it, then fill in its ID.
-# [[d1_databases]]
-# binding = "RATE_LIMIT_DB"
-# database_name = "signin-code-rate-limits"
-# database_id = "<ID of the new database>"
+# Attempt limits (separate database, no customer data). Without this binding the
+# customer endpoint refuses every request. Table: migrations/rate-limit/.
+[[d1_databases]]
+binding = "RATE_LIMIT_DB"
+database_name = "signin-code-rate-limits"
+database_id = "cfe65d3a-c4fe-4e28-9f18-a2ffb87222f8"
